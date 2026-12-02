@@ -21,7 +21,7 @@ export const LINK_TYPE_LABELS: Record<LinkType, string> = {
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const httpUrl = z.string().url().refine((u) => /^https?:\/\//i.test(u), "http(s) only");
 
-const sourceSchema = z.object({ name: z.string().min(1).max(80), title: z.string().max(200).default(""), url: httpUrl });
+const sourceSchema = z.object({ name: z.string().min(1).max(80), title: z.string().max(200).nullish().transform((t) => t ?? ""), url: httpUrl });
 const nodeSchema = z.object({
   id: z.string().min(1).max(40),
   kind: z.enum(["story", "turning_point"]),
@@ -33,7 +33,7 @@ const nodeSchema = z.object({
   summary: z.string().max(600).default(""),
   why_it_matters: z.string().max(500).default(""),
   is_highlight: z.boolean(),
-  sources: z.array(sourceSchema).max(8),
+  sources: z.array(sourceSchema),
 });
 const linkSchema = z.object({
   id: z.string().min(1).max(40),
@@ -42,26 +42,22 @@ const linkSchema = z.object({
   type: z.enum(LINK_TYPES),
   label: z.string().min(1).max(24),
   reason: z.string().max(400).default(""),
-  evidence: z.array(z.object({ name: z.string().min(1).max(80), url: httpUrl })).max(6).default([]),
+  evidence: z.array(z.object({ name: z.string().min(1).max(80), url: httpUrl })).default([]),
 });
 
 export const storyMapSchema = z
   .object({
     version: z.literal(1),
     map_date: isoDate,
-    storylines: z.array(z.object({ id: z.string().min(1), title: z.string().min(1).max(40) })).min(1).max(5),
+    storylines: z.array(z.object({ id: z.string().min(1), title: z.string().min(1).max(40) })).min(1),
     nodes: z.array(nodeSchema).min(1),
-    links: z.array(linkSchema).max(12),
+    links: z.array(linkSchema),
   })
   .superRefine((m, ctx) => {
     const fail = (message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, message });
     const lines = new Set(m.storylines.map((s) => s.id));
     const byId = new Map(m.nodes.map((n) => [n.id, n]));
     if (byId.size !== m.nodes.length) fail("duplicate node id");
-    const count = (pred: (n: MapNode) => boolean) => m.nodes.filter(pred).length;
-    if (count((n) => n.column === "today") > 3) fail("too many today nodes");
-    if (count((n) => n.column === "this_week") > 4) fail("too many this_week nodes");
-    if (count((n) => n.kind === "turning_point") > 4) fail("too many turning points");
     const linked = new Set<string>();
     for (const l of m.links) {
       const a = byId.get(l.from);
@@ -163,18 +159,24 @@ const ROW_GAP = 56;
 /** Space above each row for its storyline title. */
 export const ROW_TITLE = 24;
 const CARD_PAD = 10;
+/** Cards shown per cell before a "+N more" chip. */
+export const MAX_STACK = 3;
+export const MORE_CHIP_HEIGHT = 28;
+export const cellKey = (storylineId: string, column: Column) => `${storylineId}:${column}`;
 
 export type PlacedNode = { node: MapNode; x: number; y: number; width: number; height: number; size: CardSize };
 export type Layout = {
   nodes: PlacedNode[];
   columns: { column: Column; x: number; width: number }[];
   rows: { id: string; title: string; y: number; height: number }[];
+  /** Chips for cells with more than MAX_STACK cards; hidden is 0 when expanded. */
+  more: { key: string; x: number; y: number; width: number; hidden: number }[];
   width: number;
   height: number;
 };
 
-/** Place every node by its column and storyline. Nodes sharing a cell stack, newest on top. */
-export function layoutMap(map: StoryMap): Layout {
+/** Place every node by its column and storyline. Nodes sharing a cell stack, newest on top; over MAX_STACK collapse unless the cell key is in expanded. */
+export function layoutMap(map: StoryMap, expanded: ReadonlySet<string> = new Set()): Layout {
   let x = 0;
   const columns = COLUMNS.map((column) => {
     const c = { column, x, width: COLUMN_WIDTH[column] };
@@ -184,6 +186,7 @@ export function layoutMap(map: StoryMap): Layout {
   const colX = new Map(columns.map((c) => [c.column, c]));
   const placed: PlacedNode[] = [];
   const rows: Layout["rows"] = [];
+  const more: Layout["more"] = [];
   let y = 0;
   for (const line of orderStorylines(map)) {
     y += ROW_TITLE;
@@ -193,12 +196,20 @@ export function layoutMap(map: StoryMap): Layout {
         .filter((n) => n.storyline_id === line.id && n.column === col.column)
         .sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
       let cy = 0;
-      for (const node of cell) {
+      const key = cellKey(line.id, col.column);
+      const open = expanded.has(key);
+      const shown = open ? cell : cell.slice(0, MAX_STACK);
+      for (const node of shown) {
         const size = cardSize(node);
         const height = CARD_HEIGHT[size];
         const c = colX.get(col.column)!;
         placed.push({ node, x: c.x + CARD_PAD, y: y + cy, width: c.width - CARD_PAD * 2, height, size });
         cy += height + STACK_GAP;
+      }
+      if (cell.length > MAX_STACK) {
+        const c = colX.get(col.column)!;
+        more.push({ key, x: c.x + CARD_PAD, y: y + cy, width: c.width - CARD_PAD * 2, hidden: open ? 0 : cell.length - MAX_STACK });
+        cy += MORE_CHIP_HEIGHT + STACK_GAP;
       }
       rowHeight = Math.max(rowHeight, cy - STACK_GAP);
     }
@@ -206,7 +217,7 @@ export function layoutMap(map: StoryMap): Layout {
     rows.push({ id: line.id, title: line.title, y, height: rowHeight });
     y += rowHeight + ROW_GAP;
   }
-  return { nodes: placed, columns, rows, width: x - COLUMN_GAP, height: Math.max(0, y - ROW_GAP) };
+  return { nodes: placed, columns, rows, more, width: x - COLUMN_GAP, height: Math.max(0, y - ROW_GAP) };
 }
 
 /** The selected node plus every node and link touching it. */
