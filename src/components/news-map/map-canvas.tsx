@@ -119,7 +119,7 @@ export default function MapCanvas({ map, selection, onSelect }: { map: StoryMap;
       position: { x: p.x, y: p.y },
       width: p.width,
       height: p.height,
-      style: { width: p.width, height: p.height, pointerEvents: "all", opacity: p.size === "large" ? 1 : COLUMN_DIM[p.node.column] === 1 ? 1 : 0.6 + (COLUMN_DIM[p.node.column] ?? 1) * 0.4 },
+      style: { width: p.width, height: p.height, pointerEvents: "all" as const, opacity: p.size === "large" ? 1 : COLUMN_DIM[p.node.column] === 1 ? 1 : 0.6 + (COLUMN_DIM[p.node.column] ?? 1) * 0.4 },
       data: { node: p.node, state: nodeState(p.node.id), selected: selection?.kind === "node" && selection.id === p.node.id, onSelect },
       draggable: false,
       selectable: false,
