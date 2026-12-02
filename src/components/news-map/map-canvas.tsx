@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   BaseEdge,
   EdgeLabelRenderer,
@@ -20,6 +20,7 @@ import type { Selection } from "./map-panel";
 
 type CardData = { node: MapNode; state: "lit" | "dim" | "normal"; selected: boolean; onSelect: (s: Selection) => void };
 type LabelData = { title: string; width: number; dim: number };
+type MoreData = { width: number; hidden: number; onToggle: () => void };
 type LinkData = { type: LinkType; label: string; state: "lit" | "dim" | "normal"; onSelect: (s: Selection) => void };
 
 function CardNode({ data }: NodeProps<Node<CardData>>) {
@@ -84,13 +85,35 @@ function LinkEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
   );
 }
 
-const nodeTypes = { card: CardNode, column: ColumnHeader, row: RowLabel };
+function MoreChip({ data }: NodeProps<Node<MoreData>>) {
+  return (
+    <button
+      type="button"
+      onClick={data.onToggle}
+      style={{ width: data.width, pointerEvents: "all" }}
+      className="nodrag nopan rounded-full border border-border bg-card py-1 text-xs font-semibold text-muted-foreground hover:border-primary hover:text-link focus-visible:outline-2 focus-visible:outline-primary"
+    >
+      {data.hidden > 0 ? `+${data.hidden} more` : "Show fewer"}
+    </button>
+  );
+}
+
+const nodeTypes = { more: MoreChip, card: CardNode, column: ColumnHeader, row: RowLabel };
 const edgeTypes = { link: LinkEdge };
 const COLUMN_DIM: Record<string, number> = { year_plus: 0.5, earlier: 0.65, this_week: 0.85, today: 1 };
 
 /** Desktop map. Positions come from layoutMap, never a force layout. Browser only. */
 export default function MapCanvas({ map, selection, onSelect }: { map: StoryMap; selection: Selection; onSelect: (s: Selection) => void }) {
-  const layout = useMemo(() => layoutMap(map), [map]);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (key: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const layout = useMemo(() => layoutMap(map, expanded), [map, expanded]);
+  const shown = new Set(layout.nodes.map((p) => p.node.id));
   const byId = useMemo(() => new Map(map.nodes.map((n) => [n.id, n])), [map]);
   const lit = neighbours(map, selection?.id ?? null);
   const any = lit.nodes.size > 0;
@@ -124,9 +147,17 @@ export default function MapCanvas({ map, selection, onSelect }: { map: StoryMap;
       draggable: false,
       selectable: false,
     })),
+    ...layout.more.map((m) => ({
+      id: `more-${m.key}`,
+      type: "more",
+      position: { x: m.x, y: m.y },
+      data: { width: m.width, hidden: m.hidden, onToggle: () => toggle(m.key) },
+      draggable: false,
+      selectable: false,
+    })),
   ];
 
-  const edges: Edge[] = map.links.map((l) => {
+  const edges: Edge[] = map.links.filter((l) => shown.has(l.from) && shown.has(l.to)).map((l) => {
     const a = byId.get(l.from);
     const b = byId.get(l.to);
     // Draw left to right: older node is the source.

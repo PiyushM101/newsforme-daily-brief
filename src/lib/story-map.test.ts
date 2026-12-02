@@ -32,10 +32,15 @@ describe("parseStoryMap", () => {
     m.nodes[6] = { ...m.nodes[6]!, sources: [] };
     expect(parseStoryMap(m)).toBeNull();
   });
-  it("rejects more than 3 today stories", () => {
+  it("has no count limits", () => {
     const m = clone();
-    m.nodes.push({ ...m.nodes[0]!, id: "n9" });
-    expect(parseStoryMap(m)).toBeNull();
+    m.nodes.push({ ...m.nodes[0]!, id: "x1" }, { ...m.nodes[0]!, id: "x2" });
+    expect(parseStoryMap(m)).not.toBeNull();
+  });
+  it("accepts a source with an empty or missing title", () => {
+    const m = clone() as any;
+    m.nodes[0].sources = [{ name: "AP", url: "https://apnews.com/" }];
+    expect(parseStoryMap(m)?.nodes[0]?.sources[0]?.title).toBe("");
   });
   it("rejects a node in the wrong column", () => {
     const m = clone();
@@ -63,6 +68,16 @@ describe("layoutMap", () => {
     expect(placed).toHaveLength(2);
     expect(placed[0]!.node.id).toBe("n4");
     expect(placed[1]!.y).toBeGreaterThanOrEqual(placed[0]!.y + placed[0]!.height);
+  });
+  it("shows the 3 newest in a crowded cell and a +N more chip", () => {
+    const m = clone();
+    const cell = (l: ReturnType<typeof layoutMap>) => l.nodes.filter((p) => p.node.storyline_id === "sl2" && p.node.column === "earlier");
+    const closed = layoutMap(m);
+    expect(cell(closed).map((p) => p.node.id)).toEqual(["n11", "n12", "n13"]);
+    expect(closed.more).toEqual([expect.objectContaining({ key: "sl2:earlier", hidden: 1 })]);
+    const open = layoutMap(m, new Set(["sl2:earlier"]));
+    expect(cell(open)).toHaveLength(4);
+    expect(open.more[0]?.hidden).toBe(0);
   });
   it("gives today the widest column and puts it on the right", () => {
     const cols = layoutMap(clone()).columns;
